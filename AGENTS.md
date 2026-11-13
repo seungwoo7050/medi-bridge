@@ -4,17 +4,18 @@
 코드를 탐색, 수정, 검증 또는 커밋할 때 반드시 아래 원칙을 준수하세요.
 
 ## 1. 프로젝트 목적 및 범위
-- **목표:** 네이버 지도(`map.naver.com` 및 내부 `pcmap.place.naver.com` 프레임)의 검색 결과 목록(`#searchIframe`)과 의료기관 상세 패널(`#entryIframe`)에 각각 `[모두닥 리뷰]` 미니 칩과 `[모두닥 영수증 리뷰 보기]` 배지를 Shadow DOM으로 주입하고, 툴바 Popup을 통해 ON/OFF 토글·빠른 검색·최근 본 병원 히스토리를 제공하는 Chrome Extension(MV3)입니다.
+- **목표:** 네이버 지도(`map.naver.com` 및 내부 `pcmap.place.naver.com` 프레임)의 검색 결과 목록(`#searchIframe`)에 저채도(Ghost) `[모두닥 리뷰]` 칩을, 의료기관 상세 패널(`#entryIframe`)에 모두닥 평점·다빈도 시술·비급여/특가 가격 요약 카드와 상세 페이지 직결 버튼을 Shadow DOM으로 주입하며, 툴바 Popup을 통해 ON/OFF 토글·빠른 검색·후보 병원 비교 히스토리를 제공하는 Chrome Extension(MV3)입니다.
 - **범위 제한:** 카카오맵 등 타 지도 플랫폼은 지원하지 않습니다. 오직 네이버 지도 웹 환경에서의 안정성과 완성도에 집중합니다.
-- **보안 및 윤리 가드레일:** 모두닥 서버에 무단 크롤링 요청을 보내거나 비공개 내부 API를 역공학하는 코드를 절대 작성하지 마세요. 오직 공개된 검색 URL(`https://www.modoodoc.com/hospitals/query-search?search_query=...`)로 새 탭 연결만 수행합니다.
+- **트래픽·보안 가드레일:** 검색 목록(`#searchIframe`)에서는 외부 네트워크 요청을 절대 보내지 마세요. 상세 패널 오픈 시에만 `src/entrypoints/background.ts`가 공개 검색 SSR 페이지 1건을 단건 조회하고 `browser.storage.local` TTL 캐시(24h/30m)를 우선 사용합니다. 비공개 API 역공학이나 무단 대량 크롤링 코드를 절대 작성하지 마세요.
 
 ## 2. 디렉토리 책임 분리 (Clean Architecture)
-- `src/types/`: 도메인, DOM 추출 및 스토리지 인터페이스 정의 (`place.ts`)
-- `src/domain/`: 비즈니스 로직 및 상태 관리 계층 (`medicalCategory.ts`, `modoodocUrl.ts`, `bridgeStorage.ts`). 모든 도메인 모듈은 `tests/`에 단위 테스트가 존재해야 합니다.
-- `src/adapters/`: 네이버 지도 이중 프레임 DOM 셀렉터 탐색 및 파싱 계층 (`naverEntryDom.ts`, `naverSearchListDom.ts`). 난독화 클래스 변경에 대비해 다중 폴백 셀렉터를 유지하세요.
+- `src/types/`: 도메인, DOM 추출, 모두닥 요약 및 스토리지 인터페이스 정의 (`place.ts`)
+- `src/domain/`: 비즈니스 로직 및 상태/캐시 관리 계층 (`medicalCategory.ts`, `modoodocUrl.ts`, `bridgeStorage.ts`). 모든 도메인 모듈은 `tests/`에 단위 테스트가 존재해야 합니다.
+- `src/adapters/`: 네이버 지도 이중 프레임 DOM 파서 (`naverEntryDom.ts`, `naverSearchListDom.ts`) 및 모두닥 `__NEXT_DATA__` SSR 파서 (`modoodocSearchParser.ts`).
 - `src/components/`: Shadow DOM 내부에 마운트되는 순수 React UI 컴포넌트 (`ModoodocBadge.tsx`, `ModoodocListChip.tsx`)
-- `src/entrypoints/`: WXT 엔트리포인트 (`naver-place.content/`, `popup/`). `MutationObserver` 생명주기, `createShadowRootUi` 마운트/언마운트, 팝업 UI를 담당합니다.
-- `e2e/`: Playwright 기반 크롬 확장프로그램 E2E 테스트 (`extension.spec.ts`)
+- `src/entrypoints/`: WXT 엔트리포인트 (`background.ts`, `naver-place.content/`, `popup/`).
+- `e2e/`: Playwright 기반 크롬 확장프로그램 E2E 테스트 (`extension.spec.ts`, `output/chrome-mv3` 대상)
+- **빌드 산출물:** 크롬 확장프로그램 로드 편의성을 위해 `wxt.config.ts`의 `outDir: 'output'` 설정을 유지합니다.
 
 ## 3. 필수 자동 검증 루프 (Verification Harness)
 어떤 코드 수정이든 작업을 완료했다고 보고하기 전에 **반드시** 터미널에서 아래 명령어를 실행해 통과(Exit Code 0)를 확인해야 합니다:
