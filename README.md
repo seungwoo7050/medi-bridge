@@ -57,6 +57,15 @@ flowchart LR
 
 Content Script, 팝업, 서비스 워커가 동시에 `chrome.storage.local`을 읽고 덮어쓰면 최근 본 병원 목록이 유실될 수 있어서 [apps/extension/src/domain/bridgeStorage.ts](apps/extension/src/domain/bridgeStorage.ts)의 `enqueueWrite` FIFO 큐로 쓰기 작업을 한 줄로 세웠습니다. 안내 웹(`apps/web`)은 Next.js 정적 빌드 산출물과 확장 ZIP 패키지를 [apps/web/scripts/build-cf-bundle.mjs](apps/web/scripts/build-cf-bundle.mjs)로 조립해 Cloudflare Workers Static Assets에 올립니다.
 
+### 5. 설계 트레이드오프 및 의도적 범위 절삭
+
+| 결정 항목 | 버린 대안 | 채택한 설계와 감수한 비용 |
+| --- | --- | --- |
+| **가격 수집 위치** | 별도 크롤링 백엔드 서버 운영 (IP 차단, 서버 과금, 로그인 대리 위험) | 브라우저 MV3 Background Service Worker 직접 수집. 운영 서버 비용 0원과 클릭 시점 온디맨드 조회를 얻는 대신 외부 사이트 마크업 변경 시 파서 갱신이 필요 |
+| **지도 DOM UI 격리** | 네이버 지도 DOM에 일반 노드로 직접 삽입 (`rem` 스케일 및 호스트 CSS 간섭) | WXT `createShadowRootUi` + `:host { all: initial }` + `px` 고정 치수 적용 |
+| **저장소 동시 쓰기** | Content Script, 팝업, SW가 각각 `chrome.storage.local.set` 호출 | `bridgeStorage.ts`의 `enqueueWrite` FIFO 큐로 쓰기 직렬화해 최근 열람 기록 유실 방지 |
+| **동명이인 병원 필터** | 상호명 부분 일치만으로 결과 매칭 | `scoreNameMatch` + `evaluateRegionCompatibility` 시/도 및 시/군/구 대조 적용, `parse_error`와 지역 정보가 비어 있는 `not_found`는 캐시 제외 |
+
 ## 프로젝트 구성
 
 - **Chrome MV3 확장 (`apps/extension`)**: WXT, React 19, TypeScript, Shadow DOM 오버레이, 지도 내 비교 패널 및 툴바 팝업
@@ -99,7 +108,11 @@ Chrome에서 로컬 확장 프로그램을 불러와 확인하는 순서입니�
 | `pnpm test:e2e` | 빌드된 Chrome MV3 확장(지도 내 비교 패널, 다중 플랫폼 최저가 정렬, `/photo` 릴레이 포함)과 정적 웹 Playwright E2E 실행 |
 | `pnpm --filter @medi-bridge/web run deploy:cf` | `.cf-dist` 정적 번들을 조립해 Cloudflare Workers에 배포 |
 
-CI 파이프라인([`.github/workflows/ci.yml`](.github/workflows/ci.yml))은 모든 Pull Request와 `main` 푸시에서 `pnpm verify`, 확장과 정적 웹 빌드, `manifest.json` 최소 권한 검사, Playwright E2E를 순서대로 실행합니다. `main` 푸시 시 저장소 시크릿 `CLOUDFLARE_API_TOKEN`이 등록되어 있으면 `.cf-dist`를 Cloudflare Workers로 자동 배포합니다.
+CI 파이프라인([`.github/workflows/ci.yml`](.github/workflows/ci.yml))은 모든 Pull Request와 `main` 푸시에서 아래 조건을 순서대로 검증합니다. `main` 푸시 시 저장소 시크릿 `CLOUDFLARE_API_TOKEN`이 등록되어 있으면 `.cf-dist`를 Cloudflare Workers로 자동 배포합니다.
+
+- **단위 및 파서 픽스처 검증 (`pnpm verify`)**: 5개 워크스페이스 타입 체크, Biome 린트 및 포맷, Vitest 단위 테스트([`packages/parsers/tests/parsers.test.ts`](packages/parsers/tests/parsers.test.ts) 오프라인 HTML/JSON 픽스처, [`packages/shared/tests/shared.test.ts`](packages/shared/tests/shared.test.ts) 부가세 10% 합산과 지역 호환성 매칭, [`apps/extension/tests/bridgeStorage.test.ts`](apps/extension/tests/bridgeStorage.test.ts) FIFO 쓰기 직렬화, 네이버 지도 검색 목록 및 상세 DOM 어댑터)
+- **최소 권한 및 번들 검증**: 빌드된 `apps/extension/output/chrome-mv3/manifest.json`에 `localhost`나 `workers.dev` 권한이 섞여 있지 않은지 검사하고, `.cf-dist` 정적 페이지(`/`, `/vat`, `/privacy`)와 체험 ZIP 산출물 존재를 확인
+- **브라우저 E2E 검증 (`pnpm test:e2e`)**: 빌드된 Chrome MV3 확장을 직접 로드한 [`apps/extension/e2e/extension.spec.ts`](apps/extension/e2e/extension.spec.ts)(다중 플랫폼 수집, 부가세 포함 최저가순 정렬, 지도 내 비교 드로어, `/photo` 지역 힌트 릴레이, 팝업 토글)과 정적 안내 웹 [`apps/web/e2e/web.spec.ts`](apps/web/e2e/web.spec.ts)(`/`, ZIP 다운로드, `/vat`, `/privacy`, 반응형) 실행
 
 ## 범위와 한계
 
