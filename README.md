@@ -47,24 +47,24 @@ flowchart LR
 
 플랫폼마다 어떤 곳은 부가세를 포함해 적고 어떤 곳은 이벤트 가격만 먼저 노출한 뒤 `VAT 별도`를 작게 적습니다. [packages/shared/src/vatNormalizer.ts](packages/shared/src/vatNormalizer.ts)의 `rankOffersByEffectivePrice`가 별도 표기 상품에 10%를 가산해 실결제 금액 오름차순으로 줄 세우고, 상단 스위치로 표기가 기준 정렬과 즉시 비교할 수 있게 했습니다. 무료 검진이나 `0원` 상담 항목은 유료 시술 뒤로 내려 최저가 1위 자리를 덮지 않게 처리했습니다.
 
-이름이 같은 다른 지역 병원이 잘못 매칭되는 일을 막기 위해 [packages/shared/src/hospitalMatcher.ts](packages/shared/src/hospitalMatcher.ts)의 `scoreNameMatch`와 `evaluateRegionCompatibility`로 시/도와 시/군/구가 맞지 않는 후보는 버립니다. 네트워크 오류나 HTML 구조가 깨진 응답(`parse_error`), 지역이 비어 있을 때의 미일치(`not_found`)는 캐시에 저장하지 않아 뒤이어 들어온 정상 조회가 막히지 않게 했습니다.
+이름이 같은 다른 지역 병원이 잘못 붙지 않도록 [packages/shared/src/hospitalMatcher.ts](packages/shared/src/hospitalMatcher.ts)의 `scoreNameMatch`와 `evaluateRegionCompatibility`로 시/도와 시/군/구가 다른 후보는 버립니다. 네트워크 오류나 HTML 구조가 깨진 응답(`parse_error`), 지역이 비어 있을 때의 미일치(`not_found`)는 캐시에 저장하지 않아 뒤이어 들어온 정상 조회가 막히지 않게 했습니다.
 
 ### 3. 네이버 지도 다중 iframe 구조와 사진 탭 주소 전달
 
-네이버 지도는 왼쪽 검색 목록(`#searchIframe`)과 오른쪽 병원 상세(`/home`, `/photo` 등이 열리는 `#entryIframe`)가 서로 다른 문서로 분리되어 있습니다. 목록 썸네일을 눌러 `/photo` 탭으로 들어가면 상세 문서에서 주소와 진료과 요소가 빠지기 때문에, 목록 문서([apps/extension/src/entrypoints/naver-place.content/index.tsx](apps/extension/src/entrypoints/naver-place.content/index.tsx))에서 먼저 뽑아 둔 `시/구` 정보를 서비스 워커의 FIFO 맵(`MAX_SEARCH_REGION_HINTS = 300`)에 보관했다가 상세 탭 조회에 이어 붙입니다. 모든 주입 UI는 WXT `createShadowRootUi`와 `:host { all: initial }`, `px` 고정 치수로 감싸 호스트 CSS의 `rem` 스케일 변경이나 스타일 간섭을 피합니다.
+네이버 지도는 왼쪽 검색 목록(`#searchIframe`)과 오른쪽 병원 상세(`/home`, `/photo` 등이 열리는 `#entryIframe`)가 서로 다른 문서로 나뉘어 있습니다. 목록 썸네일을 눌러 `/photo` 탭으로 들어가면 상세 문서에서 주소와 진료과 요소가 빠지기 때문에, 목록 문서([apps/extension/src/entrypoints/naver-place.content/index.tsx](apps/extension/src/entrypoints/naver-place.content/index.tsx))에서 먼저 뽑아 둔 `시/구` 정보를 서비스 워커의 FIFO 맵(`MAX_SEARCH_REGION_HINTS = 300`)에 보관했다가 상세 탭 조회에 이어 붙입니다. 모든 주입 UI는 WXT `createShadowRootUi`와 `:host { all: initial }`, `px` 고정 치수로 감싸 호스트 CSS의 `rem` 스케일 변경이나 스타일 간섭을 피합니다.
 
 ### 4. 로컬 저장소 쓰기 순서 보장과 정적 안내 웹
 
-Content Script, 팝업, 서비스 워커가 동시에 `chrome.storage.local`을 읽고 덮어쓰면 최근 본 병원 목록이 유실될 수 있어서 [apps/extension/src/domain/bridgeStorage.ts](apps/extension/src/domain/bridgeStorage.ts)의 `enqueueWrite` FIFO 큐로 쓰기 작업을 한 줄로 세웠습니다. 안내 웹(`apps/web`)은 Next.js 정적 빌드 산출물과 확장 ZIP 패키지를 [apps/web/scripts/build-cf-bundle.mjs](apps/web/scripts/build-cf-bundle.mjs)로 조립해 Cloudflare Workers Static Assets에 올립니다.
+Content Script, 팝업, 서비스 워커가 동시에 `chrome.storage.local`의 최근 본 병원 목록을 읽고 덮어쓰면 이력이 빠질 수 있어서 [apps/extension/src/domain/historyGateway.ts](apps/extension/src/domain/historyGateway.ts)가 `MUTATE_HISTORY` 메시지로 변경 요청을 서비스 워커 한 곳으로 모으고 [apps/extension/src/domain/bridgeStorage.ts](apps/extension/src/domain/bridgeStorage.ts)의 `enqueueWrite` FIFO 큐로 순차 실행했습니다(서비스 워커 미응답 시 로컬 폴백, 단일 불리언 설정 키는 독립 키에 직접 저장). 안내 웹(`apps/web`)은 Next.js 정적 빌드 산출물과 확장 ZIP 패키지를 [apps/web/scripts/build-cf-bundle.mjs](apps/web/scripts/build-cf-bundle.mjs)로 조립해 Cloudflare Workers Static Assets에 올립니다.
 
 ### 5. 설계 트레이드오프 및 의도적 범위 절삭
 
 | 결정 항목 | 버린 대안 | 채택한 설계와 감수한 비용 |
 | --- | --- | --- |
-| **가격 수집 위치** | 별도 크롤링 백엔드 서버 운영 (IP 차단, 서버 과금, 로그인 대리 위험) | 브라우저 MV3 Background Service Worker 직접 수집. 운영 서버 비용 0원과 클릭 시점 온디맨드 조회를 얻는 대신 외부 사이트 마크업 변경 시 파서 갱신이 필요 |
+| **가격 수집 위치** | 별도 크롤링 백엔드 서버 운영 (IP 차단, 서버 과금, 로그인 대리 위험) | 브라우저 MV3 Background Service Worker 직접 수집. 운영 서버 비용을 0원으로 줄이고 클릭할 때만 조회하는 대신, 외부 사이트 HTML 구조가 바뀌면 파서를 함께 고쳐야 함 |
 | **지도 DOM UI 격리** | 네이버 지도 DOM에 일반 노드로 직접 삽입 (`rem` 스케일 및 호스트 CSS 간섭) | WXT `createShadowRootUi` + `:host { all: initial }` + `px` 고정 치수 적용 |
-| **저장소 동시 쓰기** | Content Script, 팝업, SW가 각각 `chrome.storage.local.set` 호출 | `bridgeStorage.ts`의 `enqueueWrite` FIFO 큐로 쓰기 직렬화해 최근 열람 기록 유실 방지 |
-| **동명이인 병원 필터** | 상호명 부분 일치만으로 결과 매칭 | `scoreNameMatch` + `evaluateRegionCompatibility` 시/도 및 시/군/구 대조 적용, `parse_error`와 지역 정보가 비어 있는 `not_found`는 캐시 제외 |
+| **저장소 동시 쓰기** | Content Script, 팝업, SW가 각각 최근 병원 목록을 직접 읽고 덮어씀 | `historyGateway.ts`(`MUTATE_HISTORY`)로 최근 열람 이력 변경을 SW 한 곳으로 모아 `bridgeStorage.ts`의 `enqueueWrite` FIFO 큐로 순차 실행(SW 미응답 시 로컬 폴백) |
+| **동명이인 병원 필터** | 병원 이름 부분 일치만으로 결과 연결 | `scoreNameMatch` + `evaluateRegionCompatibility` 시/도 및 시/군/구 대조 적용, `parse_error`와 지역 정보가 비어 있는 `not_found`는 캐시 제외 |
 
 ## 프로젝트 구성
 
